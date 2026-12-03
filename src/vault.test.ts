@@ -105,6 +105,19 @@ describe("vault", () => {
     await v.save();
     expect(JSON.stringify(v.file.kdf)).not.toBe(salt);
   });
+  it("can be edited while it is being saved", async () => {
+    const v = await make();
+    const e = add(v, "x", "one");
+    const saving = v.save();
+    for (let i = 0; i < 20; i++) {
+      v.setField(e, "Password", `p${i}`);
+      v.attach(e, `f${i}`, random(10));
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    const early = await Vault.open(await saving, CRED, clock);
+    expect(early.field(find(early, "x")!, "Password")).toBe("one");
+    expect(v.field(find(await copy(v), "x")!, "Password")).toBe("p19");
+  });
   it("changes the password", async () => {
     const v = await make();
     add(v, "x");

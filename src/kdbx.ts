@@ -242,9 +242,12 @@ export async function save(k: Kdbx): Promise<Bytes> {
 }
 
 /** Saves, then opens the result and compares it: a file that cannot be read back is never handed out. */
-export async function saveChecked(k: Kdbx, cred: Credentials): Promise<Bytes> {
+export async function saveChecked(live: Kdbx, cred: Credentials): Promise<Bytes> {
+  // The state at this moment: edits made while this runs belong to the next save.
+  const k: Kdbx = { ...live, doc: structuredClone(live.doc), binaries: [...live.binaries] };
   if (!same(await compositeKey(cred), k.key)) throw wrong();
   const bytes = await save(k);
+  if (live.key === k.key) Object.assign(live, { kdf: k.kdf, strong: k.strong });
   const back = await load(bytes, cred, k);
   const alike = writeXml(back.doc) === writeXml(k.doc) && back.binaries.length === k.binaries.length
     && back.binaries.every((b, i) => b.flags === k.binaries[i]!.flags && same(b.data, k.binaries[i]!.data));
