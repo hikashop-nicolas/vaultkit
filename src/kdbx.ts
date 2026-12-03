@@ -65,8 +65,9 @@ export function gunzip(b: Bytes): Bytes {
   }
 }
 
+export type Known = Pick<Kdbx, "key" | "kdf" | "strong">;
 /** `known` is a vault already open: its slow key is used again when the file asks for the same one. */
-export async function load(file: Bytes, cred: Credentials, known?: Kdbx): Promise<Kdbx> {
+export async function load(file: Bytes, cred: Credentials, known?: Known): Promise<Kdbx> {
   try {
     return await read(file, cred, known);
   } catch (e) {
@@ -75,7 +76,7 @@ export async function load(file: Bytes, cred: Credentials, known?: Kdbx): Promis
   }
 }
 
-async function read(file: Bytes, cred: Credentials, known?: Kdbx): Promise<Kdbx> {
+async function read(file: Bytes, cred: Credentials, known?: Known): Promise<Kdbx> {
   const r = new Reader(file);
   if (file.length < 12 || !same(r.take(8), SIG)) throw new VaultError("not-kdbx", "this is not a KeePass 2 file");
   const minor = r.u16();

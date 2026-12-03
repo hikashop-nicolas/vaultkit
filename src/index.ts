@@ -1,4 +1,4 @@
-export { type Attachment, CIPHER, type Kdbx, load, newKdf, save, saveChecked } from "./kdbx.js";
+export { type Attachment, CIPHER, type Kdbx, type Known, load, newKdf, save, saveChecked } from "./kdbx.js";
 export { argon2, type Argon2Task, compositeKey, type Credentials, KDF, setArgon2 } from "./crypt.js";
 export { VaultError, type VaultErrorCode } from "./errors.js";
 export * from "./xml.js";

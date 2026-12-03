@@ -18,6 +18,8 @@ export interface Credentials {
   /** Null when there is none; an empty password is a password. */
   password?: string | null;
   keyFile?: Bytes | null;
+  /** What `compositeKey` gave earlier, in place of both: for a key kept by the device. */
+  composite?: Bytes;
 }
 
 async function keyFileKey(b: Bytes): Promise<Bytes> {
@@ -52,6 +54,7 @@ async function keyFileKey(b: Bytes): Promise<Bytes> {
 }
 
 export async function compositeKey(c: Credentials): Promise<Bytes> {
+  if (c.composite) return c.composite;
   const parts: Bytes[] = [];
   if (typeof c.password === "string") parts.push(await sha256(utf8(c.password)));
   if (c.keyFile) parts.push(await keyFileKey(c.keyFile));

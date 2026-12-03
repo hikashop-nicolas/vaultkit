@@ -1,7 +1,7 @@
 import { type Bytes, b64, random } from "./bytes.js";
 import { compositeKey, type Credentials, KDF } from "./crypt.js";
 import { VaultError } from "./errors.js";
-import { CIPHER, type Kdbx, load, newKdf, poolIndex, saveChecked } from "./kdbx.js";
+import { CIPHER, type Kdbx, type Known, load, newKdf, poolIndex, saveChecked } from "./kdbx.js";
 import { merge } from "./merge.js";
 import { attr, child, cleanText, type El, el, els, parseXml, setAttr, setText, textOf } from "./xml.js";
 import { readTime, writeTime } from "./times.js";
@@ -41,8 +41,8 @@ export const STANDARD = ["Title", "UserName", "Password", "URL", "Notes"] as con
 export class Vault {
   private constructor(public file: Kdbx, private cred: Credentials, private clock: () => number = Date.now) {}
 
-  static async open(bytes: Bytes, cred: Credentials, clock?: () => number): Promise<Vault> {
-    const k = await load(bytes, cred);
+  static async open(bytes: Bytes, cred: Credentials, clock?: () => number, known?: Known): Promise<Vault> {
+    const k = await load(bytes, cred, known);
     const v = new Vault(k, cred, clock);
     v.rootGroup(); // a file without one is damaged
     return v;

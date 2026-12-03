@@ -126,6 +126,17 @@ describe("vault", () => {
     await expect(Vault.open(bytes, CRED)).rejects.toMatchObject({ code: "wrong-key" });
     expect(find(await Vault.open(bytes, { password: "new made-up" }), "x")).toBeTruthy();
   });
+  it("opens with a kept key, without the slow step when it is known", async () => {
+    const v = await make();
+    add(v, "x");
+    const bytes = await v.save();
+    const { key, kdf, strong } = v.file;
+    const b = await Vault.open(bytes, { composite: key }, clock, { key, kdf, strong });
+    expect(b.file.strong).toBe(strong);
+    add(b, "y");
+    expect(find(await Vault.open(await b.save(), CRED), "y")).toBeTruthy();
+    await expect(Vault.open(bytes, { composite: key.map((x) => x ^ 1) as typeof key })).rejects.toMatchObject({ code: "wrong-key" });
+  });
   it("reads both spellings of a time", () => {
     const t = Date.UTC(2031, 5, 7, 8, 9, 10);
     expect([readTime(writeTime(t)), readTime("2031-06-07T08:09:10Z"), readTime("junk")]).toEqual([t, t, null]);
