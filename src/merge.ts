@@ -1,6 +1,6 @@
-import type { Kdbx } from "./kdbx.js";
+import { type Kdbx, poolIndex } from "./kdbx.js";
 import { attr, child, type El, el, els, setAttr, setText, textOf } from "./xml.js";
-import { contains, need, poolIndex, readTime, timeOf, uuidOf } from "./vault.js";
+import { contains, need, readTime, timeOf, uuidOf } from "./vault.js";
 
 // Brings the changes of another copy (`b`) into this one (`a`). The newer state of an entry wins and
 // the older one goes to its history; a deletion wins only over something not changed since.
@@ -138,7 +138,7 @@ export function merge(a: Kdbx, b: Kdbx): void {
   list.kids = list.kids.filter((k) => !("name" in k && k.name === "DeletedObject" && living.has(uuidOf(k))));
 
   mergeMeta(child(a.doc.root, "Meta"), child(b.doc.root, "Meta"));
-  a.minor = Math.max(a.minor, b.minor);
+  if (a.major === b.major) a.minor = Math.max(a.minor, b.minor);
 }
 
 function mergeEntry(a: El, b: El): void {

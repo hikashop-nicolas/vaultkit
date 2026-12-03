@@ -130,7 +130,7 @@ describe("vault", () => {
     const t = Date.UTC(2031, 5, 7, 8, 9, 10);
     expect([readTime(writeTime(t)), readTime("2031-06-07T08:09:10Z"), readTime("junk")]).toEqual([t, t, null]);
   });
-  it("brings version 3 to version 4 with its attachments", async () => {
+  it("saves version 3 with its attachments, and brings it to version 4", async () => {
     const C = kdbxweb;
     const cred = (): InstanceType<typeof C.Credentials> => new C.Credentials(C.ProtectedValue.fromString(CRED.password));
     const db = C.Kdbx.create(cred(), "Old");
@@ -142,15 +142,47 @@ describe("vault", () => {
     e.binaries.set("plain", await db.createBinary(plain.slice().buffer));
     e.binaries.set("secret", await db.createBinary(C.ProtectedValue.fromBinary(secret.slice().buffer)));
     const v = await Vault.open(new Uint8Array(await db.save()) as Bytes, CRED, clock);
-    expect(v.needsUpgrade).toBe(true);
-    await expect(v.save()).rejects.toMatchObject({ code: "unsupported" });
+    expect(v.version).toBe(3);
+    v.attach(find(v, "T")!, "added", secret.slice(5) as Bytes);
+    v.setField(find(v, "T")!, "Password", "new é");
+    // kdbxweb reads what we wrote, and we read what it writes back.
+    const web = await C.Kdbx.load((await v.save()).slice().buffer, cred());
+    expect(web.versionMajor).toBe(3);
+    expect([...web.getDefaultGroup().entries[0]!.binaries.keys()].sort()).toEqual(["added", "plain", "secret"]);
+    const again = await Vault.open(new Uint8Array(await web.save()) as Bytes, CRED, clock);
+    const ours = await copy(v);
     v.upgrade();
     v.file.kdf = newKdf(1, 1, 1);
-    const b = await copy(v);
-    const x = find(b, "T")!;
-    expect(b.field(x, "Password")).toBe("pw é");
-    expect(Object.fromEntries(b.attachments(x).map((a) => [a.name, [...a.data]]))).toEqual({ plain: [...plain], secret: [...secret] });
-    expect(Math.abs(readTime(textOf(child(child(x, "Times")!, "CreationTime")))! - Date.now())).toBeLessThan(60_000);
+    const four = await copy(v);
+    expect([again.version, ours.version, four.version]).toEqual([3, 3, 4]);
+    for (const b of [again, ours, four]) {
+      const x = find(b, "T")!;
+      expect(b.field(x, "Password")).toBe("new é");
+      expect(b.history(x).map((h) => b.field(h, "Password"))).toContain("pw é");
+      expect(Object.fromEntries(b.attachments(x).map((a) => [a.name, [...a.data]]))).toEqual({ plain: [...plain], secret: [...secret], added: [...secret.slice(5)] });
+      expect(Math.abs(readTime(textOf(child(child(x, "Times")!, "CreationTime")))! - Date.now())).toBeLessThan(60_000);
+    }
+  });
+  it("merges version 3 files, and keeps an upgrade made elsewhere", async () => {
+    const C = kdbxweb;
+    const db = C.Kdbx.create(new C.Credentials(C.ProtectedValue.fromString(CRED.password)), "Old");
+    db.setVersion(3);
+    const start = new Uint8Array(await db.save()) as Bytes;
+    const [a, b, c] = await Promise.all([1, 2, 3].map(() => Vault.open(start, CRED, clock))) as [Vault, Vault, Vault];
+    add(a, "A");
+    add(b, "B");
+    a.merge(b);
+    expect(a.version).toBe(3);
+    add(c, "C");
+    c.upgrade();
+    c.file.kdf = newKdf(1, 1, 1);
+    a.merge(await a.openCopy(await c.save()));
+    expect(a.version).toBe(4);
+    const d = await copy(a);
+    expect([d.version, ...["A", "B", "C"].map((n) => !!find(d, n))]).toEqual([4, true, true, true]);
+    // The other way round: still version 4.
+    d.merge(b);
+    expect((await copy(d)).version).toBe(4);
   });
 });
 

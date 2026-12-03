@@ -59,13 +59,45 @@ describe("files from kdbxweb", () => {
       expect((await Web.load(ab(await save(k)), webCred())).getDefaultGroup().entries).toHaveLength(2);
     }
   });
-  it("opens version 3 and refuses to save it", async () => {
+  it("opens version 3 and saves it as version 3, with only the header and the values new", async () => {
     const bytes = await foreign((db) => db.setVersion(3));
     const k = await load(bytes, PW);
     expect(k.major).toBe(3);
     expect(passwords(k)).toEqual(["p&<>\"é", "second".repeat(40)]);
-    await expect(save(k)).rejects.toMatchObject({ code: "unsupported" });
-    await expect(load(bytes, { password: "no" })).rejects.toMatchObject({ code: "wrong-key" });
+    const a = await saveChecked(k, PW);
+    const b = await saveChecked(k, PW);
+    for (const x of [a, b]) expect([x[8], x[10]]).toEqual([1, 3]);
+    expect(hex(a.subarray(12, 400))).not.toBe(hex(b.subarray(12, 400)));
+    const web = await Web.load(ab(a), webCred());
+    expect(web.versionMajor).toBe(3);
+    const got = [...web.getDefaultGroup().entries].map((e) => (e.fields.get("Password") as InstanceType<typeof ProtectedValue>).getText());
+    expect(got).toEqual(["p&<>\"é", "second".repeat(40)]);
+    expect(web.getDefaultGroup().entries[0]!.fields.get("Title")).toBe("Ünï <&> title");
+    for (const e of web.getDefaultGroup().entries) expect(Math.abs(e.times.creationTime!.getTime() - Date.now())).toBeLessThan(60_000);
+    await expect(load(a, { password: "wrong" })).rejects.toMatchObject({ code: "wrong-key" });
+  });
+  it("version 3: any changed byte is noticed or changes nothing", async () => {
+    const k = await load(await foreign((db) => db.setVersion(3)), PW);
+    const good = await saveChecked(k, PW);
+    const want = writeXml(k.doc);
+    for (let i = 12; i < good.length; i += 7) {
+      const bad = good.slice() as Bytes;
+      bad[i]! ^= 1;
+      const r = await load(bad, PW).then((x) => writeXml(x.doc), () => "refused");
+      expect(["refused", want], `byte ${i}`).toContain(r);
+    }
+    for (const cut of [1, 16, 100]) await expect(load(good.slice(0, -cut) as Bytes, PW)).rejects.toThrow();
+  });
+  it("version 3: large files, no compression, key file", async () => {
+    const keyFile = random(32);
+    const k = await load(await foreign((db) => db.setVersion(3)), PW);
+    k.compressed = false;
+    k.key = await compositeKey({ ...PW, keyFile });
+    k.strong = null;
+    const big = concat(...Array.from({ length: 49 }, () => random(65536)), random(5));
+    k.binaries.push({ flags: 1, data: big }, { flags: 0, data: random(0) });
+    const back = await load(await saveChecked(k, { ...PW, keyFile }), { ...PW, keyFile });
+    expect([back.compressed, back.binaries.length, hex(back.binaries[0]!.data) === hex(big)]).toEqual([false, 2, true]);
   });
   it("takes every kind of key file", async () => {
     const xml1 = await Credentials.createRandomKeyFile(1);

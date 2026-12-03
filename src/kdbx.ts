@@ -2,9 +2,10 @@ import { gunzipSync, gzipSync } from "fflate";
 import { type Bytes, b64, concat, hex, random, Reader, same, text, u32, u64, unb64, unhex, utf8 } from "./bytes.js";
 import { CIPHER, compositeKey, type Credentials, decrypt, type Dict, dictBytes, encrypt, hmac, innerStream, ivLength, KDF, readDict, sha256, sha512, transformKey, writeDict } from "./crypt.js";
 import { VaultError } from "./errors.js";
+import { fromV3, toV3 } from "./v3.js";
 import { attr, child, type Doc, els, parseXml, setText, textOf, walk, writeXml } from "./xml.js";
 
-// The KDBX container. Version 4 is read and written; version 3 is read.
+// The KDBX container, versions 3 and 4. A file is saved in the version it was read.
 
 export interface Field {
   id: number;
@@ -55,7 +56,7 @@ async function unprotect(doc: Doc, id: number, key: Bytes): Promise<void> {
 
 /** Work that does not depend on the caller: never block it with huge unpacked data. */
 const MAX_UNPACKED = 512 * 2 ** 20;
-function gunzip(b: Bytes): Bytes {
+export function gunzip(b: Bytes): Bytes {
   if (b.length < 18 || new DataView(b.buffer, b.byteOffset + b.length - 4).getUint32(0, true) > MAX_UNPACKED) throw damaged();
   try {
     return gunzipSync(b) as Bytes;
@@ -105,7 +106,7 @@ async function read(file: Bytes, cred: Credentials, known?: Kdbx): Promise<Kdbx>
   const again = known?.strong && same(known.key, key) && same(writeDict(known.kdf), writeDict(kdf)) ? known.strong : null;
   const strong = again ?? (await transformKey(key, kdf));
   const fileKey = await sha256(concat(seed, strong));
-  const base = { strong, major, minor, cipher, compressed: flag === 1, kdf, extra: fields.filter((f) => ![2, 3, 4, 7, 11].includes(f.id)), key };
+  const base = { strong, major, minor, cipher, compressed: flag === 1, kdf, extra: fields.filter((f) => !(major === 4 ? [2, 3, 4, 7, 11] : [2, 3, 4, 5, 6, 7, 8, 9, 10]).includes(f.id)), key };
   return major === 4 ? load4(r, headerEnd, base, fileKey, await sha512(concat(seed, strong, Uint8Array.of(1))), field(7)) : load3(r, headerEnd, base, fileKey, fields);
 }
 
@@ -197,7 +198,7 @@ async function load3(r: Reader, headerEnd: number, base: Base, fileKey: Bytes, f
     if (sum && "name" in sum && textOf(sum) && !same(unb64(textOf(sum)), await sha256(r.buf.slice(0, headerEnd)))) throw damaged();
   }
   await unprotect(doc, new Reader(get(10)).u32(), get(8));
-  return { ...base, binaries: [], innerExtra: [], doc };
+  return { ...base, binaries: fromV3(doc), innerExtra: [], doc };
 }
 
 /**
@@ -206,14 +207,51 @@ async function load3(r: Reader, headerEnd: number, base: Base, fileKey: Bytes, f
  * keeping it makes a save quick enough to run in the background.
  */
 export async function save(k: Kdbx): Promise<Bytes> {
-  if (k.major !== 4) throw new VaultError("unsupported", "a KDBX 3 file cannot be saved as it is");
   const seed = random(32);
   const iv = random(ivLength(k.cipher));
   if (!k.strong) {
     k.kdf = k.kdf.map((e) => (e.key === "S" ? { ...e, value: random(Math.max(32, e.value.length)) } : e));
     k.strong = await transformKey(k.key, k.kdf);
   }
-  const { kdf, strong } = k;
+  return k.major === 3 ? save3(k, k.strong, seed, iv) : save4(k, k.strong, seed, iv);
+}
+
+const BLOCK = 1 << 20;
+function version(major: number, minor: number): Bytes {
+  const ver = new Uint8Array(4);
+  new DataView(ver.buffer).setUint16(0, minor, true);
+  new DataView(ver.buffer).setUint16(2, major, true);
+  return ver;
+}
+
+async function save3(k: Kdbx, strong: Bytes, seed: Bytes, iv: Bytes): Promise<Bytes> {
+  const streamKey = random(32);
+  const start = random(32);
+  const f = (id: number, data: Bytes): Bytes => {
+    const n = new Uint8Array(2);
+    new DataView(n.buffer).setUint16(0, data.length, true);
+    return concat(Uint8Array.of(id), n, data);
+  };
+  // Salsa20, the only protection of values every version 3 program knows.
+  const header = concat(SIG, version(3, k.minor), f(2, unhex(k.cipher)), f(3, u32(k.compressed ? 1 : 0)), f(4, seed), f(5, dictBytes(k.kdf, "S")), f(6, dictBytes(k.kdf, "R")), f(7, iv), f(8, streamKey), f(9, start), f(10, u32(2)), ...k.extra.map((x) => f(x.id, x.data)), f(0, utf8("\r\n\r\n")));
+  const doc = structuredClone(k.doc);
+  toV3(doc, k.binaries, k.compressed, await sha256(header));
+  const pool = new Set(els(child(doc.root, "Meta")!, "Binaries").flatMap((b) => els(b, "Binary")));
+  const stream = await innerStream(2, streamKey);
+  for (const e of walk(doc.root)) if (isProtected(attr(e, "Protected"))) setText(e, b64(stream(pool.has(e) ? unb64(textOf(e)) : utf8(textOf(e)))));
+  const xml = utf8(writeXml(doc));
+  const body = k.compressed ? (gzipSync(xml) as Bytes) : xml;
+  const parts: Bytes[] = [start];
+  for (let at = 0, i = 0; ; at += BLOCK, i++) {
+    const data = body.slice(at, at + BLOCK);
+    parts.push(u32(i), data.length ? await sha256(data) : new Uint8Array(32), u32(data.length), data);
+    if (!data.length) break;
+  }
+  return concat(header, await encrypt(k.cipher, await sha256(concat(seed, strong)), iv, concat(...parts)));
+}
+
+async function save4(k: Kdbx, strong: Bytes, seed: Bytes, iv: Bytes): Promise<Bytes> {
+  const { kdf } = k;
   const streamKey = random(64);
   const stream = await innerStream(3, streamKey);
   const doc = structuredClone(k.doc);
@@ -224,13 +262,9 @@ export async function save(k: Kdbx): Promise<Bytes> {
     utf8(writeXml(doc)),
   );
   const body = await encrypt(k.cipher, await sha256(concat(seed, strong)), iv, k.compressed ? (gzipSync(inner) as Bytes) : inner);
-  const ver = new Uint8Array(4);
-  new DataView(ver.buffer).setUint16(0, k.minor, true);
-  new DataView(ver.buffer).setUint16(2, 4, true);
-  const header = concat(SIG, ver, f(2, unhex(k.cipher)), f(3, u32(k.compressed ? 1 : 0)), f(4, seed), f(7, iv), f(11, writeDict(kdf)), ...k.extra.map((x) => f(x.id, x.data)), f(0, utf8("\r\n\r\n")));
+  const header = concat(SIG, version(4, k.minor), f(2, unhex(k.cipher)), f(3, u32(k.compressed ? 1 : 0)), f(4, seed), f(7, iv), f(11, writeDict(kdf)), ...k.extra.map((x) => f(x.id, x.data)), f(0, utf8("\r\n\r\n")));
   const hmacKey = await sha512(concat(seed, strong, Uint8Array.of(1)));
   const out: Bytes[] = [header, await sha256(header), await hmac(await blockKey(HEADER_BLOCK, hmacKey), header)];
-  const BLOCK = 1 << 20;
   let i = 0n;
   for (let at = 0; ; at += BLOCK, i++) {
     const data = body.slice(at, at + BLOCK);
@@ -253,6 +287,12 @@ export async function saveChecked(live: Kdbx, cred: Credentials): Promise<Bytes>
     && back.binaries.every((b, i) => b.flags === k.binaries[i]!.flags && same(b.data, k.binaries[i]!.data));
   if (!alike) throw new VaultError("save-check", "the saved file did not match");
   return bytes;
+}
+
+/** The place of this content among the attachments, added when it is new. */
+export function poolIndex(pool: Attachment[], a: Attachment): number {
+  const i = pool.findIndex((b) => b.flags === a.flags && same(b.data, a.data));
+  return i >= 0 ? i : pool.push(a) - 1;
 }
 
 export function newKdf(memoryMb = 64, iterations = 10, lanes = 2): Dict {

@@ -8,6 +8,8 @@ fn main() {
     if let Some(f) = a.get(4) {
         key = key.with_keyfile(&mut File::open(f).unwrap()).unwrap();
     }
-    let db = Database::open(&mut File::open(&a[1]).unwrap(), key.clone()).expect("open");
+    let mut db = Database::open(&mut File::open(&a[1]).unwrap(), key.clone()).expect("open");
+    // It cannot write version 3.
+    db.config.version = keepass::config::DatabaseVersion::KDB4(1);
     db.save(&mut File::create(&a[2]).unwrap(), key).expect("save");
 }

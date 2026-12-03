@@ -1,30 +1,15 @@
-import { type Bytes, b64, random, same, u64, unb64 } from "./bytes.js";
+import { type Bytes, b64, random } from "./bytes.js";
 import { compositeKey, type Credentials, KDF } from "./crypt.js";
 import { VaultError } from "./errors.js";
-import { type Attachment, CIPHER, type Kdbx, load, newKdf, saveChecked } from "./kdbx.js";
+import { CIPHER, type Kdbx, load, newKdf, poolIndex, saveChecked } from "./kdbx.js";
 import { merge } from "./merge.js";
 import { attr, child, cleanText, type El, el, els, parseXml, setAttr, setText, textOf } from "./xml.js";
-import { upgrade } from "./upgrade.js";
+import { readTime, writeTime } from "./times.js";
+import { upgrade } from "./v3.js";
 
 // What people see in a vault: groups and entries, over the file's own XML.
 
-/** Seconds from 0001-01-01 to 1970-01-01. */
-const EPOCH = 62135596800n;
-export function readTime(s: string): number | null {
-  if (!s) return null;
-  if (/^\d{4}-/.test(s)) {
-    const t = Date.parse(s);
-    return Number.isNaN(t) ? null : t;
-  }
-  try {
-    const b = unb64(s);
-    if (b.length !== 8) return null;
-    return Number(new DataView(b.buffer).getBigInt64(0, true) - EPOCH) * 1000;
-  } catch {
-    return null;
-  }
-}
-export const writeTime = (ms: number): string => b64(u64(BigInt(Math.floor(ms / 1000)) + EPOCH));
+export { readTime, writeTime };
 
 export const uuidOf = (e: El): string => textOf(child(e, "UUID")).trim();
 export const NO_UUID = b64(new Uint8Array(16));
@@ -87,23 +72,25 @@ export class Vault {
     return saveChecked(this.file, this.cred);
   }
 
-  /** Brings a version 3 file to version 4, the one that can be saved. */
+  /** A version 3 file is saved as version 3 until this is called. */
   upgrade(): void {
     upgrade(this.file);
   }
-  get needsUpgrade(): boolean {
-    return this.file.major === 3;
+  get version(): number {
+    return this.file.major;
   }
 
   /** Takes in another copy of this vault (from disk, or from a conflicted copy). Nothing is lost: what loses goes to history. */
   merge(other: Vault): void {
-    if (this.needsUpgrade) this.upgrade();
     const theirs: Kdbx = structuredClone(other.file);
-    if (theirs.major === 3) upgrade(theirs);
     const mine = this.rootGroup();
     const same = uuidOf(mine) === uuidOf(new Vault(theirs, other.cred).rootGroup());
     if (!same) throw new VaultError("unsupported", "these are two different vaults");
+    // Upgraded elsewhere: going back to version 3 would undo that choice.
+    const { major, minor, cipher, compressed, kdf, strong, extra, innerExtra } = theirs;
+    const newer = major > this.file.major && JSON.stringify([...theirs.key]) === JSON.stringify([...this.file.key]);
     merge(this.file, theirs);
+    if (newer) Object.assign(this.file, { major, minor, cipher, compressed, kdf, strong, extra, innerExtra });
   }
 
   async changeKey(cred: Credentials): Promise<void> {
@@ -358,9 +345,4 @@ export function contains(outer: El, inner: El): boolean {
   return outer === inner || els(outer, "Group").some((g) => contains(g, inner)) || els(outer, "Entry").includes(inner);
 }
 
-/** The place of this content among the attachments, added when it is new. */
-export function poolIndex(pool: Attachment[], a: Attachment): number {
-  const i = pool.findIndex((b) => b.flags === a.flags && same(b.data, a.data));
-  return i >= 0 ? i : pool.push(a) - 1;
-}
 export { KDF };
