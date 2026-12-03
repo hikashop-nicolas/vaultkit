@@ -2,7 +2,7 @@ import { gunzipSync, gzipSync } from "fflate";
 import { type Bytes, b64, concat, hex, random, Reader, same, text, u32, u64, unb64, unhex, utf8 } from "./bytes";
 import { CIPHER, compositeKey, type Credentials, decrypt, type Dict, dictBytes, encrypt, hmac, innerStream, ivLength, KDF, readDict, sha256, sha512, transformKey, writeDict } from "./crypt";
 import { VaultError } from "./errors";
-import { attr, type Doc, parseXml, setText, textOf, walk, writeXml } from "./xml";
+import { attr, child, type Doc, els, parseXml, setText, textOf, walk, writeXml } from "./xml";
 
 // The KDBX container. Version 4 is read and written; version 3 is read.
 
@@ -40,7 +40,15 @@ export const isProtected = (v: string | undefined): boolean => /^true$/i.test(v 
 async function unprotect(doc: Doc, id: number, key: Bytes): Promise<void> {
   if (id === 0) return;
   const stream = await innerStream(id, key);
-  for (const e of walk(doc.root)) if (isProtected(attr(e, "Protected"))) setText(e, text(stream(unb64(textOf(e)))));
+  // Protected attachments of version 3 are bytes, not text: they stay in base64.
+  const meta = child(doc.root, "Meta");
+  const pool = new Set(meta ? els(meta, "Binaries").flatMap((b) => els(b, "Binary")) : []);
+  const inner = new Set([...walk(doc.root)].filter((e) => e.name === "Binary").flatMap((b) => els(b, "Value")));
+  for (const e of walk(doc.root)) {
+    if (!isProtected(attr(e, "Protected"))) continue;
+    const plain = stream(unb64(textOf(e)));
+    setText(e, pool.has(e) || inner.has(e) ? b64(plain) : text(plain));
+  }
 }
 
 /** Work that does not depend on the caller: never block it with huge unpacked data. */
