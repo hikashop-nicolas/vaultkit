@@ -3,11 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { type Bytes, random } from "./bytes";
-import { CIPHER, compositeKey, KDF } from "./crypt";
-import { type Kdbx, load, newKdf, saveChecked } from "./kdbx";
-import { attr, parseXml, textOf, walk } from "./xml";
-import { unhex } from "./bytes";
+import { type Bytes, random } from "./bytes.js";
+import { CIPHER, compositeKey, KDF } from "./crypt.js";
+import { type Kdbx, load, newKdf, saveChecked } from "./kdbx.js";
+import { attr, parseXml, textOf, walk } from "./xml.js";
+import { unhex } from "./bytes.js";
 
 // keepass-rs, an independent program, opens our files and we open what it writes back.
 // Build it first: cd check && cargo build --release
@@ -28,7 +28,7 @@ describe.skipIf(!fs.existsSync(BIN))("keepass-rs", () => {
     it(name, async () => {
       const keyFile = withKey ? random(32) : null;
       const cred = { password: PW, keyFile };
-      const k: Kdbx = { major: 4, minor: 1, cipher: CIPHER.aes, compressed: true, kdf: newKdf(1, 2, 1), extra: [], innerExtra: [], binaries: [], doc: parseXml(xml), key: await compositeKey(cred), ...over };
+      const k: Kdbx = { major: 4, minor: 1, cipher: CIPHER.aes, compressed: true, kdf: newKdf(1, 2, 1), extra: [], innerExtra: [], binaries: [], doc: parseXml(xml), key: await compositeKey(cred), strong: null, ...over };
       const [a, b, c] = ["in.kdbx", "out.kdbx", "key"].map((f) => path.join(dir, f)) as [string, string, string];
       fs.writeFileSync(a, await saveChecked(k, cred));
       if (keyFile) fs.writeFileSync(c, keyFile);

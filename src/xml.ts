@@ -1,4 +1,4 @@
-import { VaultError } from "./errors";
+import { VaultError } from "./errors.js";
 
 // A small strict XML reader and writer that keeps everything: unknown elements, attributes, comments
 // and spaces. No document types or custom entities, so nothing in a file can expand or be fetched.

@@ -1,10 +1,10 @@
-import { type Bytes, b64, random, same, u64, unb64 } from "./bytes";
-import { compositeKey, type Credentials, KDF } from "./crypt";
-import { VaultError } from "./errors";
-import { type Attachment, CIPHER, type Kdbx, load, newKdf, saveChecked } from "./kdbx";
-import { merge } from "./merge";
-import { attr, child, cleanText, type El, el, els, parseXml, setAttr, setText, textOf } from "./xml";
-import { upgrade } from "./upgrade";
+import { type Bytes, b64, random, same, u64, unb64 } from "./bytes.js";
+import { compositeKey, type Credentials, KDF } from "./crypt.js";
+import { VaultError } from "./errors.js";
+import { type Attachment, CIPHER, type Kdbx, load, newKdf, saveChecked } from "./kdbx.js";
+import { merge } from "./merge.js";
+import { attr, child, cleanText, type El, el, els, parseXml, setAttr, setText, textOf } from "./xml.js";
+import { upgrade } from "./upgrade.js";
 
 // What people see in a vault: groups and entries, over the file's own XML.
 
@@ -63,6 +63,11 @@ export class Vault {
     return v;
   }
 
+  /** Another copy of this vault, opened with the same password. Throws "wrong-key" when that one changed. */
+  async openCopy(bytes: Bytes): Promise<Vault> {
+    return new Vault(await load(bytes, this.cred, this.file), this.cred, this.clock);
+  }
+
   static async create(name: string, cred: Credentials, o: { kdf?: Kdbx["kdf"]; clock?: () => number } = {}): Promise<Vault> {
     const now = (o.clock ?? Date.now)();
     const t = writeTime(now);
@@ -74,7 +79,7 @@ export class Vault {
         el("RecycleBinEnabled", "True"), el("RecycleBinUUID", NO_UUID), el("RecycleBinChanged", t), el("HistoryMaxItems", "10"), el("HistoryMaxSize", "6291456"), el("SettingsChanged", t)]),
       el("Root", [root, el("DeletedObjects")]),
     ];
-    return new Vault({ major: 4, minor: 0, cipher: CIPHER.aes, compressed: true, kdf: o.kdf ?? newKdf(), extra: [], innerExtra: [], binaries: [], doc, key: await compositeKey(cred) }, cred, o.clock);
+    return new Vault({ major: 4, minor: 0, cipher: CIPHER.aes, compressed: true, kdf: o.kdf ?? newKdf(), extra: [], innerExtra: [], binaries: [], doc, key: await compositeKey(cred), strong: null }, cred, o.clock);
   }
 
   /** The file's bytes, opened again and compared before they are handed out. */
@@ -103,6 +108,7 @@ export class Vault {
 
   async changeKey(cred: Credentials): Promise<void> {
     this.file.key = await compositeKey(cred);
+    this.file.strong = null;
     this.cred = cred;
     const m = this.meta();
     setText(need(m, "MasterKeyChanged"), writeTime(this.clock()));

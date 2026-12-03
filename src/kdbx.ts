@@ -1,8 +1,8 @@
 import { gunzipSync, gzipSync } from "fflate";
-import { type Bytes, b64, concat, hex, random, Reader, same, text, u32, u64, unb64, unhex, utf8 } from "./bytes";
-import { CIPHER, compositeKey, type Credentials, decrypt, type Dict, dictBytes, encrypt, hmac, innerStream, ivLength, KDF, readDict, sha256, sha512, transformKey, writeDict } from "./crypt";
-import { VaultError } from "./errors";
-import { attr, child, type Doc, els, parseXml, setText, textOf, walk, writeXml } from "./xml";
+import { type Bytes, b64, concat, hex, random, Reader, same, text, u32, u64, unb64, unhex, utf8 } from "./bytes.js";
+import { CIPHER, compositeKey, type Credentials, decrypt, type Dict, dictBytes, encrypt, hmac, innerStream, ivLength, KDF, readDict, sha256, sha512, transformKey, writeDict } from "./crypt.js";
+import { VaultError } from "./errors.js";
+import { attr, child, type Doc, els, parseXml, setText, textOf, walk, writeXml } from "./xml.js";
 
 // The KDBX container. Version 4 is read and written; version 3 is read.
 
@@ -29,6 +29,8 @@ export interface Kdbx {
   doc: Doc;
   /** SHA-256 of the password and key file. */
   key: Bytes;
+  /** The slow key made from `key` and `kdf`, kept while the vault is open. Null: made at the next save. */
+  strong: Bytes | null;
 }
 
 const SIG = unhex("03d9a29a67fb4bb5");
@@ -62,16 +64,17 @@ function gunzip(b: Bytes): Bytes {
   }
 }
 
-export async function load(file: Bytes, cred: Credentials): Promise<Kdbx> {
+/** `known` is a vault already open: its slow key is used again when the file asks for the same one. */
+export async function load(file: Bytes, cred: Credentials, known?: Kdbx): Promise<Kdbx> {
   try {
-    return await read(file, cred);
+    return await read(file, cred, known);
   } catch (e) {
     // A strange file can trip any step (a bad character, a refused key size): all of that is damage.
     throw e instanceof VaultError ? e : damaged();
   }
 }
 
-async function read(file: Bytes, cred: Credentials): Promise<Kdbx> {
+async function read(file: Bytes, cred: Credentials, known?: Kdbx): Promise<Kdbx> {
   const r = new Reader(file);
   if (file.length < 12 || !same(r.take(8), SIG)) throw new VaultError("not-kdbx", "this is not a KeePass 2 file");
   const minor = r.u16();
@@ -99,9 +102,10 @@ async function read(file: Bytes, cred: Credentials): Promise<Kdbx> {
   const kdf: Dict = major === 4 ? readDict(field(11)) : [
     { type: 0x42, key: "$UUID", value: unhex(KDF.aes3) }, { type: 5, key: "R", value: field(6) }, { type: 0x42, key: "S", value: field(5) },
   ];
-  const strong = await transformKey(key, kdf);
+  const again = known?.strong && same(known.key, key) && same(writeDict(known.kdf), writeDict(kdf)) ? known.strong : null;
+  const strong = again ?? (await transformKey(key, kdf));
   const fileKey = await sha256(concat(seed, strong));
-  const base = { major, minor, cipher, compressed: flag === 1, kdf, extra: fields.filter((f) => ![2, 3, 4, 7, 11].includes(f.id)), key };
+  const base = { strong, major, minor, cipher, compressed: flag === 1, kdf, extra: fields.filter((f) => ![2, 3, 4, 7, 11].includes(f.id)), key };
   return major === 4 ? load4(r, headerEnd, base, fileKey, await sha512(concat(seed, strong, Uint8Array.of(1))), field(7)) : load3(r, headerEnd, base, fileKey, fields);
 }
 
@@ -196,13 +200,20 @@ async function load3(r: Reader, headerEnd: number, base: Base, fileKey: Bytes, f
   return { ...base, binaries: [], innerExtra: [], doc };
 }
 
-/** Fresh random values each time; everything else as it was read. */
+/**
+ * A fresh seed, IV and value key each time; everything else as it was read. The salt of the slow key
+ * stays until the password or the settings change: it guards against tables made in advance, and
+ * keeping it makes a save quick enough to run in the background.
+ */
 export async function save(k: Kdbx): Promise<Bytes> {
   if (k.major !== 4) throw new VaultError("unsupported", "a KDBX 3 file cannot be saved as it is");
   const seed = random(32);
   const iv = random(ivLength(k.cipher));
-  const kdf = k.kdf.map((e) => (e.key === "S" ? { ...e, value: random(Math.max(32, e.value.length)) } : e));
-  const strong = await transformKey(k.key, kdf);
+  if (!k.strong) {
+    k.kdf = k.kdf.map((e) => (e.key === "S" ? { ...e, value: random(Math.max(32, e.value.length)) } : e));
+    k.strong = await transformKey(k.key, k.kdf);
+  }
+  const { kdf, strong } = k;
   const streamKey = random(64);
   const stream = await innerStream(3, streamKey);
   const doc = structuredClone(k.doc);
@@ -234,7 +245,7 @@ export async function save(k: Kdbx): Promise<Bytes> {
 export async function saveChecked(k: Kdbx, cred: Credentials): Promise<Bytes> {
   if (!same(await compositeKey(cred), k.key)) throw wrong();
   const bytes = await save(k);
-  const back = await load(bytes, cred);
+  const back = await load(bytes, cred, k);
   const alike = writeXml(back.doc) === writeXml(k.doc) && back.binaries.length === k.binaries.length
     && back.binaries.every((b, i) => b.flags === k.binaries[i]!.flags && same(b.data, k.binaries[i]!.data));
   if (!alike) throw new VaultError("save-check", "the saved file did not match");

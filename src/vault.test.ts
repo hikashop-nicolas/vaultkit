@@ -1,11 +1,11 @@
 import kdbxweb from "kdbxweb";
 import { describe, expect, it } from "vitest";
-import { type Bytes, random, utf8 } from "./bytes";
-import { newKdf } from "./kdbx";
-import { generate } from "./password";
-import { parseOtp, totp } from "./totp";
-import { readTime, uuidOf, Vault, writeTime } from "./vault";
-import { child, type El, els, textOf } from "./xml";
+import { type Bytes, random, utf8 } from "./bytes.js";
+import { newKdf } from "./kdbx.js";
+import { generate } from "./password.js";
+import { parseOtp, totp } from "./totp.js";
+import { readTime, uuidOf, Vault, writeTime } from "./vault.js";
+import { child, type El, els, textOf } from "./xml.js";
 
 const CRED = { password: "made-up test only" };
 let now = Date.UTC(2026, 0, 1);
@@ -90,6 +90,20 @@ describe("vault", () => {
     const h = v.addGroup(g, "h");
     v.move(g, h);
     expect(v.parentOf(g)).toBe(v.rootGroup());
+  });
+  it("keeps the slow key while open, and makes a new one with a new password", async () => {
+    const v = await make();
+    await v.save();
+    const salt = JSON.stringify(v.file.kdf);
+    add(v, "x");
+    const t = performance.now();
+    await v.save();
+    expect(performance.now() - t).toBeLessThan(1000);
+    expect(JSON.stringify(v.file.kdf)).toBe(salt);
+    expect(find(await v.openCopy(await v.save()), "x")).toBeTruthy();
+    await v.changeKey({ password: "another made-up" });
+    await v.save();
+    expect(JSON.stringify(v.file.kdf)).not.toBe(salt);
   });
   it("changes the password", async () => {
     const v = await make();

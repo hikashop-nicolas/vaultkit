@@ -1,11 +1,11 @@
 import kdbxweb from "kdbxweb";
 import { argon2d, argon2id } from "hash-wasm";
 import { beforeAll, describe, expect, it } from "vitest";
-import { type Bytes, concat, hex, random, u32, u64, unhex, utf8 } from "./bytes";
-import { CIPHER, innerStream, KDF } from "./crypt";
-import { type Kdbx, load, newKdf, save, saveChecked } from "./kdbx";
-import { attr, child, el, els, parseXml, setText, textOf, walk, writeXml } from "./xml";
-import { compositeKey } from "./crypt";
+import { type Bytes, concat, hex, random, u32, u64, unhex, utf8 } from "./bytes.js";
+import { CIPHER, innerStream, KDF } from "./crypt.js";
+import { type Kdbx, load, newKdf, save, saveChecked } from "./kdbx.js";
+import { attr, child, el, els, parseXml, setText, textOf, walk, writeXml } from "./xml.js";
+import { compositeKey } from "./crypt.js";
 
 const PW = { password: "made-up test only é漢" };
 const { Kdbx: Web, Credentials, ProtectedValue, CryptoEngine, Consts } = kdbxweb;
@@ -35,7 +35,7 @@ const passwords = (k: Kdbx): string[] => [...walk(k.doc.root)].filter((e) => att
 
 async function made(over: Partial<Kdbx> = {}, pw = PW): Promise<Kdbx> {
   const doc = parseXml('<?xml version="1.0" encoding="utf-8"?>\n<KeePassFile><Meta><Generator>x</Generator><FutureMeta a="1">keep</FutureMeta></Meta><Root><Group><UUID>AAAAAAAAAAAAAAAAAAAAAQ==</UUID><Name>Root</Name><Entry><UUID>AAAAAAAAAAAAAAAAAAAAAg==</UUID><FutureThing><Deep/></FutureThing><String><Key>Title</Key><Value>T</Value></String><String><Key>Password</Key><Value Protected="True">one</Value></String></Entry></Group></Root></KeePassFile>\n');
-  return { major: 4, minor: 1, cipher: CIPHER.aes, compressed: true, kdf: newKdf(1, 2, 1), extra: [], innerExtra: [], binaries: [], doc, key: await compositeKey(pw), ...over };
+  return { major: 4, minor: 1, cipher: CIPHER.aes, compressed: true, kdf: newKdf(1, 2, 1), extra: [], innerExtra: [], binaries: [], doc, key: await compositeKey(pw), strong: null, ...over };
 }
 
 describe("files from kdbxweb", () => {
@@ -127,7 +127,7 @@ describe("our own files", () => {
     let x = random(32);
     const start = x;
     for (let i = 0; i < 1000; i++) x = ecb(seed, { disablePadding: true }).encrypt(x) as Bytes;
-    const { transformKey, sha256 } = await import("./crypt");
+    const { transformKey, sha256 } = await import("./crypt.js");
     expect(hex(await transformKey(start, [{ type: 0x42, key: "$UUID", value: unhex(KDF.aes4) }, { type: 5, key: "R", value: u64(1000n) }, { type: 0x42, key: "S", value: seed }]))).toBe(hex(await sha256(x)));
   });
 });

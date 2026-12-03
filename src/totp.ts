@@ -1,4 +1,4 @@
-import type { Bytes } from "./bytes";
+import type { Bytes } from "./bytes.js";
 
 export interface TotpSettings { secret: Bytes; digits: number; period: number; hash: "SHA-1" | "SHA-256" | "SHA-512"; steam: boolean }
 

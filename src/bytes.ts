@@ -1,4 +1,4 @@
-import { VaultError } from "./errors";
+import { VaultError } from "./errors.js";
 
 export type Bytes = Uint8Array<ArrayBuffer>;
 const enc = new TextEncoder();

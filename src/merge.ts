@@ -1,6 +1,6 @@
-import type { Kdbx } from "./kdbx";
-import { attr, child, type El, el, els, setAttr, setText, textOf } from "./xml";
-import { contains, need, poolIndex, readTime, timeOf, uuidOf } from "./vault";
+import type { Kdbx } from "./kdbx.js";
+import { attr, child, type El, el, els, setAttr, setText, textOf } from "./xml.js";
+import { contains, need, poolIndex, readTime, timeOf, uuidOf } from "./vault.js";
 
 // Brings the changes of another copy (`b`) into this one (`a`). The newer state of an entry wins and
 // the older one goes to its history; a deletion wins only over something not changed since.

@@ -1,9 +1,9 @@
 import { chacha20 } from "@noble/ciphers/chacha.js";
 import { salsa20 } from "@noble/ciphers/salsa.js";
 import { argon2d, argon2id } from "hash-wasm";
-import { type Bytes, concat, hex, Reader, same, text, u32, unb64, unhex, utf8 } from "./bytes";
-import { VaultError } from "./errors";
-import { attr, child, parseXml, textOf } from "./xml";
+import { type Bytes, concat, hex, Reader, same, text, u32, unb64, unhex, utf8 } from "./bytes.js";
+import { VaultError } from "./errors.js";
+import { attr, child, parseXml, textOf } from "./xml.js";
 
 export const sha256 = async (b: Bytes): Promise<Bytes> => new Uint8Array(await crypto.subtle.digest("SHA-256", b));
 export const sha512 = async (b: Bytes): Promise<Bytes> => new Uint8Array(await crypto.subtle.digest("SHA-512", b));
@@ -112,6 +112,17 @@ async function aesKdf(key: Bytes, seed: Bytes, rounds: number): Promise<Bytes> {
   return sha256(concat(...(await Promise.all([half(key.slice(0, 16)), half(key.slice(16))]))));
 }
 
+export interface Argon2Task { type: "d" | "id"; password: Bytes; salt: Bytes; memoryKb: number; iterations: number; parallelism: number; secret: Bytes | null }
+export async function argon2(t: Argon2Task): Promise<Bytes> {
+  const run = t.type === "id" ? argon2id : argon2d;
+  return new Uint8Array(await run({ password: t.password, salt: t.salt, memorySize: t.memoryKb, iterations: t.iterations, parallelism: t.parallelism, hashLength: 32, outputType: "binary", ...(t.secret?.length ? { secret: t.secret } : {}) }));
+}
+let runArgon2 = argon2;
+/** Runs the slow step elsewhere, such as in a worker that calls `argon2`. */
+export function setArgon2(f: (t: Argon2Task) => Promise<Bytes>): void {
+  runArgon2 = f;
+}
+
 export async function transformKey(key: Bytes, d: Dict): Promise<Bytes> {
   const id = hex(dictBytes(d, "$UUID"));
   if (id === KDF.aes3 || id === KDF.aes4) return aesKdf(key, dictBytes(d, "S"), dictNum(d, "R"));
@@ -121,11 +132,10 @@ export async function transformKey(key: Bytes, d: Dict): Promise<Bytes> {
   const parallelism = dictNum(d, "P");
   if (memory > LIMITS.memory || memory * iterations > LIMITS.argonWork || parallelism > LIMITS.lanes) throw new VaultError("too-costly", "the key settings ask for too much work");
   if (dictNum(d, "V") !== 0x13 || d.some((x) => x.key === "A" && x.value.length)) throw new VaultError("unsupported", "unknown key settings");
-  const secret = d.find((x) => x.key === "K")?.value;
-  const run = id === KDF.argon2id ? argon2id : argon2d;
+  const secret = d.find((x) => x.key === "K")?.value ?? null;
   const salt = dictBytes(d, "S");
   if (salt.length < 8 || iterations < 1 || parallelism < 1 || memory < 8192 * parallelism) throw new VaultError("damaged", "a key setting is damaged");
-  return new Uint8Array(await run({ password: key, salt, memorySize: Math.floor(memory / 1024), iterations, parallelism, hashLength: 32, outputType: "binary", ...(secret?.length ? { secret } : {}) }));
+  return runArgon2({ type: id === KDF.argon2id ? "id" : "d", password: key, salt, memoryKb: Math.floor(memory / 1024), iterations, parallelism, secret });
 }
 
 // --- the file's own encryption ---

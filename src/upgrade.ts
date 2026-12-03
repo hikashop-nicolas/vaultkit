@@ -1,9 +1,9 @@
 import { gunzipSync } from "fflate";
-import { type Bytes, unb64 } from "./bytes";
-import { VaultError } from "./errors";
-import { isProtected, type Kdbx, newKdf } from "./kdbx";
-import { attr, child, els, setAttr, setText, textOf, walk } from "./xml";
-import { poolIndex, readTime, writeTime } from "./vault";
+import { type Bytes, unb64 } from "./bytes.js";
+import { VaultError } from "./errors.js";
+import { isProtected, type Kdbx, newKdf } from "./kdbx.js";
+import { attr, child, els, setAttr, setText, textOf, walk } from "./xml.js";
+import { poolIndex, readTime, writeTime } from "./vault.js";
 
 const TIMES = new Set(["CreationTime", "LastModificationTime", "LastAccessTime", "ExpiryTime", "LocationChanged", "DeletionTime", "DatabaseNameChanged", "DatabaseDescriptionChanged", "DefaultUserNameChanged", "MasterKeyChanged", "RecycleBinChanged", "EntryTemplatesGroupChanged", "SettingsChanged"]);
 
@@ -51,4 +51,5 @@ export function upgrade(k: Kdbx): void {
   k.minor = 0;
   k.extra = [];
   k.kdf = newKdf();
+  k.strong = null;
 }
