@@ -199,6 +199,18 @@ describe("merging", () => {
     expect(textOf(child(a.parentOf(x)!, "Name"))).toBe("Recycle Bin");
     expect(a.recycleBin()).toBe(a.parentOf(x));
   });
+  it("keeps every entry when each side moved one group into the other", async () => {
+    for (const first of ["a", "b"]) {
+      const a = await make();
+      for (const n of ["G", "H"]) add(a, `in ${n}`, n, a.addGroup(a.rootGroup(), n));
+      const b = await copy(a);
+      const go = (v: Vault, from: number, to: number): void => v.move(v.groups()[from]!, v.groups()[to]!);
+      for (const s of first === "a" ? ["a", "b"] : ["b", "a"]) s === "a" ? go(a, 0, 1) : go(b, 1, 0);
+      a.merge(b);
+      const c = await copy(a);
+      expect([!!find(c, "in G"), !!find(c, "in H")]).toEqual([true, true]);
+    }
+  });
   it("keeps attachments straight when both sides added some", async () => {
     const [a, b, x, y] = await pair();
     a.attach(x, "one", utf8("from a"));
